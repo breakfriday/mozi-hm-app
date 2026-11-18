@@ -1,0 +1,43 @@
+# Dependencies (keep oh-package.json5 and oh-package-lock.json5)
+node_modules/
+oh_modules/
+
+# HarmonyOS / Hvigor build output and caches, including module directories
+build/
+.hvigor/
+.preview/
+.cxx/
+.test/
+.appanalyzer/
+*.hap
+*.hsp
+*.app
+
+# Local SDK paths and IDE state
+local.properties
+.idea/
+*.iml
+
+# Local signing configuration: commit build-profile.example.json5 instead
+/build-profile.json5
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.p7b
+*.cer
+*.key
+
+# Editor, system and runtime temporary files
+.DS_Store
+._*
+Thumbs.db
+*.swp
+*.swo
+*~
+*.log
+
+# Local environment variables
+.env
+.env.*
+!.env.example
