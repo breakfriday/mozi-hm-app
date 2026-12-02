@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "module description"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "description"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "声桥"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "用于采集你的声音并实时传输到配置的服务器"
+    }
+  ]
+}
