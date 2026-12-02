@@ -2,6 +2,11 @@
 node_modules/
 oh_modules/
 
+# Do not ignore *.har globally: local file dependencies may be required to build.
+# Generated HAR files are already ignored under build/.
+# Keep local HAR/HSP dependencies in a dedicated directory when not available
+# from a package registry. Explicitly unignore required HSP files if needed.
+
 # HarmonyOS / Hvigor build output and caches, including module directories
 build/
 .hvigor/
@@ -36,6 +41,11 @@ Thumbs.db
 *.swo
 *~
 *.log
+*.tsbuildinfo
+
+# Local test coverage reports
+/coverage/
+/entry/coverage/
 
 # Local environment variables
 .env
