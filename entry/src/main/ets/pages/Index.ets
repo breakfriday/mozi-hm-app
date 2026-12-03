@@ -1,3 +1,6 @@
+import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { parseDeviceLinkQr } from '../services/DeviceLinkQr';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { BridgeSocket, WsState } from '../services/BridgeSocket';
@@ -30,6 +33,8 @@ function createBandIndices(): number[] {
 @Component
 struct Index {
   @State activeTab: AppTab = AppTab.MIC;
+  // Use available window width, not device type, to support split-screen.
+  @State wideLayout: boolean = false;
   @State unreadDrops: number = 0;
 
   @State host: string = '192.168.1.100';
@@ -38,6 +43,7 @@ struct Index {
   @State secure: boolean = false;
   @State wsState: WsState = WsState.IDLE;
   @State settings: boolean = false;
+  @State scanning: boolean = false;
   @State ready: boolean = false;
   @State notice: string = '';
 
@@ -100,7 +106,7 @@ struct Index {
         this.endCapture('已进入后台，麦克风已停止');
       }
       this.bridge.disconnect(true);
-    } else if (this.ready && this.validateUrl().length === 0) {
+    } else if (!this.scanning && this.ready && this.validateUrl().length === 0) {
       this.bridge.connect(this.wsUrl());
     }
   }
@@ -155,6 +161,43 @@ struct Index {
       return '路径须以 / 开头，且不能包含空格或 #';
     }
     return '';
+  }
+
+  async scanConnection(): Promise<void> {
+    if (this.scanning || !this.ready || this.running || this.starting) {
+      return;
+    }
+    if (!canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) {
+      this.notice = '当前设备不支持系统扫码，请手动配置服务器';
+      this.settings = true;
+      return;
+    }
+    this.scanning = true;
+    this.notice = '';
+    try {
+      const result = await scanBarcode.startScanForResult(this.hostContext(), {
+        scanTypes: [scanCore.ScanType.QR_CODE],
+        enableMultiMode: false,
+        enableAlbum: true
+      });
+      const config = parseDeviceLinkQr(result.originalValue);
+      this.host = config.host;
+      this.port = config.port.toString();
+      this.path = config.path;
+      this.secure = config.secure;
+      await this.save();
+    } catch (error) {
+      const businessError = error as BusinessError;
+      this.notice = businessError.code === 1000500002
+        ? '已取消扫码，连接配置未更改'
+        : ((error as Error).message || '扫码失败，请检查系统扫码服务或手动配置');
+      // The scanner may background this ability and disconnect the old socket.
+      if (this.foreground && this.validateUrl().length === 0) {
+        this.bridge.connect(this.wsUrl());
+      }
+    } finally {
+      this.scanning = false;
+    }
   }
 
   async save(): Promise<void> {
@@ -717,7 +760,7 @@ struct Index {
         } else {
           if (item.direction === DropDirection.INCOMING && item.remoteUrl.length > 0) {
             this.actionChip(
-              item.status === DropStatus.SAVED ? '再次保存 ↓' : '保存到手机 ↓',
+              item.status === DropStatus.SAVED ? '再次保存 ↓' : '保存到设备 ↓',
               '#282828',
               '#8ec07c',
               () => {
@@ -947,41 +990,22 @@ struct Index {
     .enabled(!this.starting && this.wsState !== WsState.CONNECTING)
   }
 
-  build() {
-    Scroll() {
-      Column({ space: 20 }) {
-        Row() {
-          Row({ space: 10 }) {
-            Stack() {
-              Rect().width(36).height(36).radius(10).fill('#fabd2f')
-              SymbolGlyph($r('sys.symbol.mic')).fontSize(22).fontColor(['#282828'])
-            }
-            Text('声桥').fontSize(23).fontWeight(FontWeight.Bold).fontColor('#ebdbb2')
-          }.layoutWeight(1)
-
-          Row({ space: 6 }) {
-            Circle().width(6).height(6).fill(this.wsStatusColor())
-            Text(this.wsStatusLabel()).fontSize(11).fontFamily('monospace').fontColor(this.wsStatusColor())
-          }
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .backgroundColor('#32302f')
-          .borderRadius(16)
-          .onClick(() => {
-            if (this.wsState !== WsState.CONNECTED && this.wsState !== WsState.CONNECTING) {
-              this.reconnectWs();
-            }
-          })
-        }.width('100%')
-
-        this.tabBar()
-
-        if (this.activeTab === AppTab.MIC) {
-          this.micSection()
-        } else {
-          this.dropSection()
-        }
-
+  @Builder
+  connectionPanel() {
+    Column({ space: 14 }) {
         Column({ space: 14 }) {
+          Button(this.scanning ? '正在扫码…' : '扫码连接 Mozi  ↗')
+            .width('100%')
+            .height(42)
+            .fontSize(14)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#282828')
+            .backgroundColor('#8ec07c')
+            .borderRadius(10)
+            .enabled(this.ready && !this.scanning && !this.running && !this.starting)
+            .onClick(() => { this.scanConnection(); })
+          Text(this.running ? '请先停止采集，再扫码切换服务器' : '扫描电脑端「设备互联服务」二维码，自动保存并连接')
+            .fontSize(11).fontColor('#a89984').width('100%')
           Row({ space: 8 }) {
             this.caption('BRIDGE SERVER / 连接')
             Blank()
@@ -1037,18 +1061,84 @@ struct Index {
             .borderRadius(10)
         }
 
-        Row({ space: 8 }) {
-          Text('PCM S16LE · 512-pt FFT').fontSize(11).fontColor('#8ec07c')
-          Text('·  WS + HTTP DROP').fontSize(11).fontColor('#a89984')
-        }.width('100%').justifyContent(FlexAlign.Center)
+    }.width('100%')
+  }
+
+  build() {
+    Column() {
+      // Header and tabs stay outside the scrolling content.
+      Column({ space: 20 }) {
+        Row() {
+          Row({ space: 10 }) {
+            Stack() {
+              Rect().width(36).height(36).radius(10).fill('#fabd2f')
+              SymbolGlyph($r('sys.symbol.mic')).fontSize(22).fontColor(['#282828'])
+            }
+            Text('声桥').fontSize(23).fontWeight(FontWeight.Bold).fontColor('#ebdbb2')
+          }.layoutWeight(1)
+
+          Row({ space: 6 }) {
+            Circle().width(6).height(6).fill(this.wsStatusColor())
+            Text(this.wsStatusLabel()).fontSize(11).fontFamily('monospace').fontColor(this.wsStatusColor())
+          }
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .backgroundColor('#32302f')
+          .borderRadius(16)
+          .onClick(() => {
+            if (this.wsState !== WsState.CONNECTED && this.wsState !== WsState.CONNECTING) {
+              this.reconnectWs();
+            }
+          })
+        }.width('100%')
+
+        this.tabBar()
       }
-      .padding({ left: 24, right: 24, top: 22, bottom: 28 })
+      .padding({ left: 24, right: 24, top: 22, bottom: 16 })
       .width('100%')
-      .constraintSize({ maxWidth: 560 })
+      .constraintSize({ maxWidth: this.wideLayout ? 1200 : 600 })
+      .flexShrink(0)
+
+      Scroll() {
+        Column({ space: 20 }) {
+          GridRow({
+            columns: { xs: 1, sm: 1, md: 12, lg: 12 },
+            gutter: { x: 24, y: 20 },
+            breakpoints: { value: ['600vp', '840vp', '1200vp'], reference: BreakpointsReference.ComponentSize }
+          }) {
+            GridCol({ span: { xs: 1, sm: 1, md: 7, lg: 8 } }) {
+              Column() {
+                if (this.activeTab === AppTab.MIC) {
+                  this.micSection()
+                } else {
+                  this.dropSection()
+                }
+              }.width('100%')
+            }
+            GridCol({ span: { xs: 1, sm: 1, md: 5, lg: 4 } }) {
+              this.connectionPanel()
+            }
+          }
+          .width('100%')
+  
+  
+          Row({ space: 8 }) {
+            Text('PCM S16LE · 512-pt FFT').fontSize(11).fontColor('#8ec07c')
+            Text('·  WS + HTTP DROP').fontSize(11).fontColor('#a89984')
+          }.width('100%').justifyContent(FlexAlign.Center)
+        }
+        .padding({ left: 24, right: 24, top: 6, bottom: 28 })
+        .width('100%')
+        .constraintSize({ maxWidth: this.wideLayout ? 1200 : 600 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
     .backgroundColor('#282828')
-    .scrollBar(BarState.Off)
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      this.wideLayout = Number(newArea.width) >= 888;
+    })
   }
 }
